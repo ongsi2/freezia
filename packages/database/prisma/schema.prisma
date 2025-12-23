@@ -1,0 +1,513 @@
+// ===========================================
+// Freezia - Database Schema
+// ===========================================
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ===========================================
+// User & Authentication
+// ===========================================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  password      String?
+  name          String
+  avatar        String?
+  role          UserRole  @default(FREELANCER)
+  emailVerified DateTime?
+  isActive      Boolean   @default(true)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Relations
+  freelancer    Freelancer?
+  company       Company?
+  accounts      Account[]
+  sessions      Session[]
+  emailVerificationTokens EmailVerificationToken[]
+  sentMessages     Message[] @relation("SentMessages")
+  receivedMessages Message[] @relation("ReceivedMessages")
+  notifications    Notification[]
+
+  @@map("users")
+}
+
+enum UserRole {
+  FREELANCER
+  COMPANY
+  ADMIN
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  userId       String
+  token        String   @unique
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+  userAgent    String?
+  ipAddress    String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model EmailVerificationToken {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("email_verification_tokens")
+}
+
+// ===========================================
+// Freelancer Profile
+// ===========================================
+
+model Freelancer {
+  id           String          @id @default(cuid())
+  userId       String          @unique
+  title        String          // 직함 (예: "풀스택 개발자")
+  bio          String?         @db.Text
+  hourlyRate   Int?            // 시간당 단가 (원)
+  experience   Int             @default(0) // 경력 년수
+  grade        FreelancerGrade @default(BEGINNER)
+  availability Boolean         @default(true) // 프로젝트 수주 가능 여부
+  location     String?         // 지역
+  website      String?
+  github       String?
+  linkedin     String?
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  skills       FreelancerSkill[]
+  portfolios   Portfolio[]
+  applications Application[]
+  contracts    Contract[]        @relation("FreelancerContracts")
+  reviews      Review[]
+
+  @@map("freelancers")
+}
+
+enum FreelancerGrade {
+  BEGINNER     // 초급 (1-3년)
+  INTERMEDIATE // 중급 (3-7년)
+  ADVANCED     // 고급 (7년 이상)
+}
+
+model FreelancerSkill {
+  id           String     @id @default(cuid())
+  freelancerId String
+  skillId      String
+  level        SkillLevel @default(INTERMEDIATE)
+
+  freelancer Freelancer @relation(fields: [freelancerId], references: [id], onDelete: Cascade)
+  skill      Skill      @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@unique([freelancerId, skillId])
+  @@map("freelancer_skills")
+}
+
+enum SkillLevel {
+  BEGINNER     // 초급
+  INTERMEDIATE // 중급
+  ADVANCED     // 고급
+  EXPERT       // 전문가
+}
+
+// ===========================================
+// Company Profile
+// ===========================================
+
+model Company {
+  id             String       @id @default(cuid())
+  userId         String       @unique
+  name           String
+  description    String?      @db.Text
+  website        String?
+  industry       String?
+  size           CompanySize?
+  location       String?
+  logo           String?
+  businessNumber String?      // 사업자등록번호
+  verified       Boolean      @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  projects  Project[]
+  contracts Contract[] @relation("CompanyContracts")
+
+  @@map("companies")
+}
+
+enum CompanySize {
+  STARTUP    // 1-10명
+  SMALL      // 11-50명
+  MEDIUM     // 51-200명
+  LARGE      // 201-1000명
+  ENTERPRISE // 1000명+
+}
+
+// ===========================================
+// Skills
+// ===========================================
+
+model Skill {
+  id       String @id @default(cuid())
+  name     String @unique
+  slug     String @unique
+  category String // Frontend, Backend, Design, DevOps 등
+  icon     String?
+
+  // Relations
+  freelancers   FreelancerSkill[]
+  projectSkills ProjectSkill[]
+
+  @@map("skills")
+}
+
+// ===========================================
+// Portfolio
+// ===========================================
+
+model Portfolio {
+  id           String   @id @default(cuid())
+  freelancerId String
+  title        String
+  description  String?  @db.Text
+  url          String?
+  images       String[] // S3 URLs
+  startDate    DateTime?
+  endDate      DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  freelancer Freelancer @relation(fields: [freelancerId], references: [id], onDelete: Cascade)
+
+  @@map("portfolios")
+}
+
+// ===========================================
+// Project
+// ===========================================
+
+model Project {
+  id           String        @id @default(cuid())
+  companyId    String
+  title        String
+  description  String        @db.Text
+  budget       Int           // 예산 (원)
+  budgetType   BudgetType    @default(FIXED)
+  duration     Int           // 예상 기간 (일)
+  workType     WorkType      @default(REMOTE)
+  status       ProjectStatus @default(DRAFT)
+  location     String?       // 근무 위치 (상주 시)
+  deadline     DateTime?     // 지원 마감일
+  startDate    DateTime?     // 프로젝트 시작 예정일
+
+  viewCount    Int @default(0)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  company      Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  skills       ProjectSkill[]
+  applications Application[]
+  contract     Contract?
+
+  @@map("projects")
+}
+
+model ProjectSkill {
+  id        String @id @default(cuid())
+  projectId String
+  skillId   String
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  skill   Skill   @relation(fields: [skillId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, skillId])
+  @@map("project_skills")
+}
+
+enum BudgetType {
+  FIXED   // 고정가
+  HOURLY  // 시간제
+  MONTHLY // 월정액
+}
+
+enum WorkType {
+  REMOTE  // 원격
+  ONSITE  // 상주
+  HYBRID  // 혼합
+}
+
+enum ProjectStatus {
+  DRAFT       // 임시저장
+  OPEN        // 모집중
+  IN_PROGRESS // 진행중
+  COMPLETED   // 완료
+  CANCELLED   // 취소
+}
+
+// ===========================================
+// Application
+// ===========================================
+
+model Application {
+  id             String            @id @default(cuid())
+  projectId      String
+  freelancerId   String
+  coverLetter    String?           @db.Text
+  proposedBudget Int?
+  proposedDays   Int?              // 제안 기간
+  status         ApplicationStatus @default(PENDING)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  project    Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  freelancer Freelancer @relation(fields: [freelancerId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, freelancerId])
+  @@map("applications")
+}
+
+enum ApplicationStatus {
+  PENDING   // 검토 대기
+  REVIEWING // 검토 중
+  ACCEPTED  // 합격
+  REJECTED  // 불합격
+  WITHDRAWN // 철회
+}
+
+// ===========================================
+// Contract
+// ===========================================
+
+model Contract {
+  id           String         @id @default(cuid())
+  projectId    String         @unique
+  freelancerId String
+  companyId    String
+  amount       Int            // 계약 금액
+  startDate    DateTime
+  endDate      DateTime
+  status       ContractStatus @default(PENDING)
+  terms        String?        @db.Text // 계약 조건
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  project    Project    @relation(fields: [projectId], references: [id])
+  freelancer Freelancer @relation("FreelancerContracts", fields: [freelancerId], references: [id])
+  company    Company    @relation("CompanyContracts", fields: [companyId], references: [id])
+  payments   Payment[]
+  milestones Milestone[]
+
+  @@map("contracts")
+}
+
+enum ContractStatus {
+  PENDING   // 계약 대기
+  ACTIVE    // 진행 중
+  COMPLETED // 완료
+  DISPUTED  // 분쟁
+  CANCELLED // 취소
+}
+
+// ===========================================
+// Milestone (프로젝트 마일스톤)
+// ===========================================
+
+model Milestone {
+  id          String          @id @default(cuid())
+  contractId  String
+  title       String
+  description String?         @db.Text
+  amount      Int             // 마일스톤 금액
+  dueDate     DateTime
+  status      MilestoneStatus @default(PENDING)
+
+  completedAt DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  contract Contract  @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  payment  Payment?
+
+  @@map("milestones")
+}
+
+enum MilestoneStatus {
+  PENDING     // 대기
+  IN_PROGRESS // 진행 중
+  SUBMITTED   // 제출됨
+  APPROVED    // 승인됨
+  REJECTED    // 반려됨
+}
+
+// ===========================================
+// Payment (에스크로)
+// ===========================================
+
+model Payment {
+  id          String        @id @default(cuid())
+  contractId  String
+  milestoneId String?       @unique
+  amount      Int
+  fee         Int           @default(0) // 플랫폼 수수료
+  type        PaymentType
+  status      PaymentStatus @default(PENDING)
+
+  paidAt     DateTime?
+  releasedAt DateTime?
+
+  // Payment gateway info
+  pgTransactionId String?
+  pgProvider      String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  contract  Contract   @relation(fields: [contractId], references: [id], onDelete: Cascade)
+  milestone Milestone? @relation(fields: [milestoneId], references: [id])
+
+  @@map("payments")
+}
+
+enum PaymentType {
+  DEPOSIT   // 착수금
+  MILESTONE // 마일스톤
+  FINAL     // 잔금
+  REFUND    // 환불
+}
+
+enum PaymentStatus {
+  PENDING  // 대기
+  PAID     // 입금 완료 (에스크로 보관)
+  RELEASED // 정산 완료
+  REFUNDED // 환불
+  FAILED   // 실패
+}
+
+// ===========================================
+// Review
+// ===========================================
+
+model Review {
+  id           String @id @default(cuid())
+  freelancerId String
+  reviewerId   String // 리뷰 작성자 (기업 userId)
+  projectId    String?
+  rating       Int    // 1-5
+  comment      String? @db.Text
+
+  // 세부 평점 (선택)
+  communicationRating Int? // 커뮤니케이션
+  qualityRating       Int? // 작업 품질
+  timelinessRating    Int? // 일정 준수
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  freelancer Freelancer @relation(fields: [freelancerId], references: [id], onDelete: Cascade)
+
+  @@map("reviews")
+}
+
+// ===========================================
+// Message
+// ===========================================
+
+model Message {
+  id         String   @id @default(cuid())
+  senderId   String
+  receiverId String
+  content    String   @db.Text
+  isRead     Boolean  @default(false)
+  readAt     DateTime?
+
+  createdAt DateTime @default(now())
+
+  sender   User @relation("SentMessages", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver User @relation("ReceivedMessages", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@index([senderId, receiverId])
+  @@map("messages")
+}
+
+// ===========================================
+// Notification
+// ===========================================
+
+model Notification {
+  id        String           @id @default(cuid())
+  userId    String
+  type      NotificationType
+  title     String
+  message   String
+  isRead    Boolean          @default(false)
+  link      String?
+  metadata  Json?
+
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@map("notifications")
+}
+
+enum NotificationType {
+  PROJECT_NEW          // 새 프로젝트 알림
+  APPLICATION_RECEIVED // 지원서 접수
+  APPLICATION_STATUS   // 지원 상태 변경
+  CONTRACT_CREATED     // 계약 생성
+  PAYMENT_RECEIVED     // 입금 완료
+  PAYMENT_RELEASED     // 정산 완료
+  MESSAGE_NEW          // 새 메시지
+  REVIEW_RECEIVED      // 리뷰 등록
+  SYSTEM               // 시스템 알림
+}
